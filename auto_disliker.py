@@ -8,6 +8,10 @@ USER_DATA_DIR = os.path.join(os.getcwd(), "user_data")
 # 싫어요 버튼 셀렉터
 DISLIKE_SELECTOR = '#top-level-buttons-computed > segmented-like-dislike-button-view-model > yt-smartimation > div > div > dislike-button-view-model > toggle-button-view-model > button-view-model > button'
 
+class LoginRequiredError(Exception):
+    """로그인이 완료되지 않았을 때 발생하는 예외"""
+    pass
+
 def run_auto_disliker(video_links):
     """
     제공된 비디오 링크 리스트를 순회하며 싫어요를 누릅니다.
@@ -41,13 +45,26 @@ def run_auto_disliker(video_links):
                     args=["--disable-blink-features=AutomationControlled"]
                 )
                 page = browser_context.pages[0]
+                
+                # 브라우저가 닫히는 것을 감지하기 위해
+                is_browser_closed = [False]
+                def on_close(): is_browser_closed[0] = True
+                page.on("close", on_close)
+
                 page.goto("https://accounts.google.com/ServiceLogin?service=youtube")
                 
                 print("로그인을 완료해 주세요. 완료될 때까지 대기합니다...")
                 while True:
-                    if "youtube.com" in page.url and not page.query_selector('a[aria-label="로그인"]'):
-                        print("로그인 성공!")
-                        break
+                    if is_browser_closed[0]:
+                        raise LoginRequiredError("사용자가 로그인 창을 닫았습니다.")
+                    
+                    try:
+                        if "youtube.com" in page.url and not page.query_selector('a[aria-label="로그인"]'):
+                            print("로그인 성공!")
+                            break
+                    except:
+                        # 페이지가 닫히는 중일 때 query_selector가 실패할 수 있음
+                        raise LoginRequiredError("로그인 확인 중 창이 닫혔습니다.")
                     time.sleep(2)
             else:
                 print("로그인 상태가 확인되었습니다.")
