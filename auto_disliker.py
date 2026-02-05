@@ -1,6 +1,5 @@
 import time
 import os
-import threading
 from playwright.sync_api import sync_playwright
 
 # 세션 정보를 저장할 폴더
@@ -50,40 +49,32 @@ def run_auto_disliker(video_links):
                     args=["--disable-blink-features=AutomationControlled"]
                 )
                 
-                # 전역 플래그를 사용하여 스레드 간 통신
-                stop_event = threading.Event()
-                browser_closed_by_user = [False]
+                # 브라우저/페이지 닫힘 감지
+                browser_closed = [False]
+                def on_close(obj):
+                    browser_closed[0] = True
 
-                def monitor_browser():
-                    while not stop_event.is_set():
-                        try:
-                            # context나 pages 접근 시 에러가 나면 닫힌 것
-                            if not browser_context or not browser_context.pages:
-                                browser_closed_by_user[0] = True
-                                break
-                        except Exception:
-                            browser_closed_by_user[0] = True
-                            break
-                        time.sleep(0.5)
-
-                monitor_thread = threading.Thread(target=monitor_browser, daemon=True)
-                monitor_thread.start()
-
+                browser_context.on("close", on_close)
+                
                 try:
+                    if not browser_context.pages:
+                         raise LoginRequiredError("사용자가 로그인 창을 닫았습니다.")
                     page = browser_context.pages[0]
+                    page.on("close", on_close)
+                    
                     page.goto("https://accounts.google.com/ServiceLogin?service=youtube", timeout=60000)
-                except Exception:
-                    if browser_closed_by_user[0]:
+                except Exception as e:
+                    if browser_closed[0] or "closed" in str(e).lower() or "target" in str(e).lower():
                         raise LoginRequiredError("사용자가 로그인 창을 닫았습니다.")
+                    # 다른 에러면 일단 계속 진행 시도 (로그인 대기 루프에서 걸러짐)
                 
                 print("로그인을 완료해 주세요. 완료될 때까지 대기합니다...")
                 
                 while True:
-                    if browser_closed_by_user[0]:
+                    if browser_closed[0]:
                         raise LoginRequiredError("사용자가 로그인 창을 닫았습니다.")
                     
                     try:
-                        # 페이지 객체가 유효한지 확인
                         if not browser_context.pages:
                              raise LoginRequiredError("사용자가 로그인 창을 닫았습니다.")
                         
@@ -97,13 +88,16 @@ def run_auto_disliker(video_links):
                                 print("로그인 성공!")
                                 break
                     except Exception as e:
-                        if "closed" in str(e).lower() or "target" in str(e).lower():
-                            browser_closed_by_user[0] = True
+                        if browser_closed[0] or "closed" in str(e).lower() or "target" in str(e).lower():
+                            print("브라우저 종료 감지됨.")
                             raise LoginRequiredError("사용자가 로그인 창을 닫았습니다.")
+                        # 일시적인 오류일 수 있으므로 잠시 대기
                     
-                    time.sleep(1)
-                
-                stop_event.set() # 모니터링 중지
+                    try:
+                        if not browser_closed[0]:
+                            page.wait_for_timeout(1000)
+                    except:
+                        pass
             else:
                 print("로그인 상태가 확인되었습니다.")
 
