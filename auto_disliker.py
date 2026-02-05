@@ -85,7 +85,7 @@ def run_auto_disliker(video_links):
                             # 숏츠 등 다른 페이지로 넘어갔을 때 로그인 버튼이 없는지 확인
                             login_btn = current_page.query_selector('a[aria-label="로그인"]')
                             if not login_btn:
-                                print("로그인 성공!")
+                                print("로그인 성공! Headless 모드로 전환하기 위해 창을 닫습니다.")
                                 break
                     except Exception as e:
                         if browser_closed[0] or "closed" in str(e).lower() or "target" in str(e).lower():
@@ -98,6 +98,15 @@ def run_auto_disliker(video_links):
                             page.wait_for_timeout(1000)
                     except:
                         pass
+                
+                # 로그인 완료 후 브라우저를 닫고 Headless 모드로 재시작
+                browser_context.close()
+                print("Headless 모드로 작업을 재개합니다...")
+                browser_context = p.chromium.launch_persistent_context(
+                    user_data_dir=USER_DATA_DIR,
+                    headless=True,
+                    args=["--disable-blink-features=AutomationControlled"]
+                )
             else:
                 print("로그인 상태가 확인되었습니다.")
 
