@@ -32,8 +32,8 @@ def main():
         print(f"\n[2단계] 자동 싫어요 작업을 시작합니다.")
         try:
             run_auto_disliker(video_links)
-        except LoginRequiredError as e:
-            print(f"\n로그인이 확인되지 않았습니다. 작업을 종료합니다. ({e})")
+        except LoginRequiredError:
+            print("\n로그인이 확인되지 않았습니다. 처음으로 돌아갑니다.")
             continue
         except KeyboardInterrupt:
             print("\n사용자에 의해 프로그램이 중단되었습니다.")
@@ -43,9 +43,6 @@ def main():
             continue
         
         print("\n모든 작업이 완료되었습니다. 초기 화면으로 돌아갑니다.")
-
-if __name__ == "__main__":
-    main()
 
 if __name__ == "__main__":
     main()

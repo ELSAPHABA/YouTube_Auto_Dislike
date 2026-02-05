@@ -1,5 +1,6 @@
 import time
 import os
+import threading
 from playwright.sync_api import sync_playwright
 
 # 세션 정보를 저장할 폴더
@@ -27,154 +28,120 @@ def run_auto_disliker(video_links):
             headless=True,
             args=["--disable-blink-features=AutomationControlled"]
         )
+        
         page = browser_context.pages[0]
+        print("로그인 상태 확인 중...")
         
-                print("로그인 상태 확인 중...")
-        
-                try:
-        
-                    page.goto("https://www.youtube.com", wait_until="networkidle", timeout=30000)
-        
-                    login_button = page.query_selector('a[aria-label="로그인"]')
-        
-                    
-        
-                    if login_button:
-        
-                        print("로그인이 필요합니다. 브라우저 창을 엽니다...")
-        
-                        browser_context.close()
-        
-                        
-        
-                        # 2. 로그인 수행 (Headful)
-        
-                        browser_context = p.chromium.launch_persistent_context(
-        
-                            user_data_dir=USER_DATA_DIR,
-        
-                            headless=False,
-        
-                            args=["--disable-blink-features=AutomationControlled"]
-        
-                        )
-        
-                        page = browser_context.pages[0]
-        
-                        
-        
-                        # 브라우저가 닫히는 것을 감지
-        
-                        is_browser_closed = [False]
-        
-                        def on_close(p): is_browser_closed[0] = True
-        
-                        page.on("close", on_close)
-        
-        
-        
-                        page.goto("https://accounts.google.com/ServiceLogin?service=youtube")
-        
-                        
-        
-                        print("로그인을 완료해 주세요. 완료될 때까지 대기합니다...")
-        
-                        while True:
-        
-                            if is_browser_closed[0]:
-        
-                                raise LoginRequiredError("사용자가 로그인 창을 닫았습니다.")
-        
-                            
-        
-                            try:
-        
-                                if "youtube.com" in page.url and not page.query_selector('a[aria-label="로그인"]'):
-        
-                                    print("로그인 성공!")
-        
-                                    break
-        
-                            except Exception:
-        
-                                # 페이지가 닫히는 중이거나 접근 불가일 때
-        
-                                raise LoginRequiredError("로그인 확인 중 창이 닫혔습니다.")
-        
-                            time.sleep(2)
-        
-                    else:
-        
-                        print("로그인 상태가 확인되었습니다.")
-        
-        
-        
-                    # 3. 싫어요 작업 수행
-        
-                    print(f"총 {len(video_links)}개의 영상에 대해 작업을 시작합니다.")
-        
-                    for idx, link in enumerate(video_links):
-        
-                        if is_browser_closed[0]:
-        
-                            raise LoginRequiredError("작업 중 브라우저가 닫혔습니다.")
-        
-                            
-        
+        try:
+            try:
+                page.goto("https://www.youtube.com", wait_until="networkidle", timeout=15000)
+                login_button = page.query_selector('a[aria-label="로그인"]')
+            except Exception:
+                login_button = True 
+
+            if login_button:
+                print("로그인이 필요합니다. 브라우저 창을 엽니다...")
+                browser_context.close()
+                
+                # 2. 로그인 수행 (Headful)
+                browser_context = p.chromium.launch_persistent_context(
+                    user_data_dir=USER_DATA_DIR,
+                    headless=False,
+                    args=["--disable-blink-features=AutomationControlled"]
+                )
+                
+                # 전역 플래그를 사용하여 스레드 간 통신
+                stop_event = threading.Event()
+                browser_closed_by_user = [False]
+
+                def monitor_browser():
+                    while not stop_event.is_set():
                         try:
-        
-                            print(f"[{idx+1}/{len(video_links)}] 처리 중: {link}")
-        
-                            page.goto(link, wait_until="domcontentloaded", timeout=30000)
-        
-                            
-        
-                            page.wait_for_selector(DISLIKE_SELECTOR, timeout=10000)
-        
-                            dislike_btn = page.query_selector(DISLIKE_SELECTOR)
-        
-                            
-        
-                            if dislike_btn:
-        
-                                is_pressed = dislike_btn.get_attribute("aria-pressed")
-        
-                                if is_pressed == "true":
-        
-                                    print(">> 이미 싫어요가 눌려있습니다.")
-        
-                                else:
-        
-                                    dislike_btn.click()
-        
-                                    video_id = link.split('v=')[-1].split('&')[0] if 'v=' in link else link
-        
-                                    print(f">> 'v={video_id}' 싫어요를 눌렀습니다.")
-        
-                                    time.sleep(1.5)
-        
-                            else:
-        
-                                print(">> 싫어요 버튼을 찾을 수 없습니다.")
-        
-                        except Exception as e:
-        
-                            # 브라우저 자체가 닫힌 경우면 루프 탈출
-        
-                            if is_browser_closed[0] or "Target closed" in str(e):
-        
-                                raise LoginRequiredError("브라우저가 닫혀 작업을 중단합니다.")
-        
-                            print(f">> 영상 처리 중 오류 발생: {e}")
-        
-        
-        
-                    print("\n모든 영상 처리가 완료되었습니다.")
-        
-        
-        
-                finally:
-        
+                            # context나 pages 접근 시 에러가 나면 닫힌 것
+                            if not browser_context or not browser_context.pages:
+                                browser_closed_by_user[0] = True
+                                break
+                        except Exception:
+                            browser_closed_by_user[0] = True
+                            break
+                        time.sleep(0.5)
+
+                monitor_thread = threading.Thread(target=monitor_browser, daemon=True)
+                monitor_thread.start()
+
+                try:
+                    page = browser_context.pages[0]
+                    page.goto("https://accounts.google.com/ServiceLogin?service=youtube", timeout=60000)
+                except Exception:
+                    if browser_closed_by_user[0]:
+                        raise LoginRequiredError("사용자가 로그인 창을 닫았습니다.")
+                
+                print("로그인을 완료해 주세요. 완료될 때까지 대기합니다...")
+                
+                while True:
+                    if browser_closed_by_user[0]:
+                        raise LoginRequiredError("사용자가 로그인 창을 닫았습니다.")
+                    
+                    try:
+                        # 페이지 객체가 유효한지 확인
+                        if not browser_context.pages:
+                             raise LoginRequiredError("사용자가 로그인 창을 닫았습니다.")
+                        
+                        current_page = browser_context.pages[0]
+                        current_url = current_page.url
+                        
+                        if "youtube.com" in current_url:
+                            # 숏츠 등 다른 페이지로 넘어갔을 때 로그인 버튼이 없는지 확인
+                            login_btn = current_page.query_selector('a[aria-label="로그인"]')
+                            if not login_btn:
+                                print("로그인 성공!")
+                                break
+                    except Exception as e:
+                        if "closed" in str(e).lower() or "target" in str(e).lower():
+                            browser_closed_by_user[0] = True
+                            raise LoginRequiredError("사용자가 로그인 창을 닫았습니다.")
+                    
+                    time.sleep(1)
+                
+                stop_event.set() # 모니터링 중지
+            else:
+                print("로그인 상태가 확인되었습니다.")
+
+            # 3. 싫어요 작업 수행
+            print(f"총 {len(video_links)}개의 영상에 대해 작업을 시작합니다.")
+            for idx, link in enumerate(video_links):
+                try:
+                    if not browser_context.pages:
+                        raise LoginRequiredError("작업 중 브라우저가 닫혔습니다.")
+                    
+                    page = browser_context.pages[0]
+                    print(f"[{idx+1}/{len(video_links)}] 처리 중: {link}")
+                    page.goto(link, wait_until="domcontentloaded", timeout=30000)
+                    
+                    page.wait_for_selector(DISLIKE_SELECTOR, timeout=10000)
+                    dislike_btn = page.query_selector(DISLIKE_SELECTOR)
+                    
+                    if dislike_btn:
+                        is_pressed = dislike_btn.get_attribute("aria-pressed")
+                        if is_pressed == "true":
+                            print(">> 이미 싫어요가 눌려있습니다.")
+                        else:
+                            dislike_btn.click()
+                            video_id = link.split('v=')[-1].split('&')[0] if 'v=' in link else link
+                            print(f">> 'v={video_id}' 싫어요를 눌렀습니다.")
+                            time.sleep(1.5)
+                    else:
+                        print(">> 싫어요 버튼을 찾을 수 없습니다.")
+                except Exception as e:
+                    if "closed" in str(e).lower() or "target" in str(e).lower():
+                        raise LoginRequiredError("브라우저가 닫혀 작업을 중단합니다.")
+                    print(f">> 영상 처리 중 오류 발생: {e}")
+
+            print("\n모든 영상 처리가 완료되었습니다.")
+
+        finally:
+            try:
+                if browser_context:
                     browser_context.close()
-        
-        
+            except:
+                pass
