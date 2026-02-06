@@ -6,7 +6,7 @@ from playwright.sync_api import sync_playwright
 USER_DATA_DIR = os.path.join(os.getcwd(), "user_data")
 
 # 싫어요 버튼 셀렉터
-DISLIKE_SELECTOR = '#top-level-buttons-computed > segmented-like-dislike-button-view-model > yt-smartimation > div > div > dislike-button-view-model > toggle-button-view-model > button-view-model > button'
+DISLIKE_SELECTOR = 'button[aria-label="동영상에 싫어요 표시"]'
 
 class LoginRequiredError(Exception):
     """로그인이 완료되지 않았을 때 발생하는 예외"""
@@ -121,15 +121,36 @@ def run_auto_disliker(video_links):
                     print(f"[{idx+1}/{len(video_links)}] 처리 중: {link}")
                     page.goto(link, wait_until="domcontentloaded", timeout=30000)
                     
-                    page.wait_for_selector(DISLIKE_SELECTOR, timeout=10000)
-                    dislike_btn = page.query_selector(DISLIKE_SELECTOR)
+                    # 버튼이 나타날 때까지 대기 및 로케이터 지정
+                    dislike_btn = page.locator(DISLIKE_SELECTOR)
+                    try:
+                        dislike_btn.wait_for(timeout=10000)
+                    except:
+                        pass
                     
-                    if dislike_btn:
-                        is_pressed = dislike_btn.get_attribute("aria-pressed")
+                    if dislike_btn.count() > 0:
+                        # 가시성이 있는 버튼을 우선적으로 찾음
+                        target_btn = None
+                        for i in range(dislike_btn.count()):
+                            candidate = dislike_btn.nth(i)
+                            if candidate.is_visible():
+                                target_btn = candidate
+                                break
+                        
+                        if not target_btn:
+                            target_btn = dislike_btn.first
+                        
+                        is_pressed = target_btn.get_attribute("aria-pressed")
                         if is_pressed == "true":
                             print(">> 이미 싫어요가 눌려있습니다.")
                         else:
-                            dislike_btn.click()
+                            try:
+                                # force=True를 사용하여 가시성 체크를 우회하고 클릭 시도
+                                target_btn.click(force=True, timeout=5000)
+                            except Exception:
+                                # 클릭 실패 시 JS 이벤트를 직접 발생시킴
+                                target_btn.dispatch_event("click")
+                            
                             video_id = link.split('v=')[-1].split('&')[0] if 'v=' in link else link
                             print(f">> 'v={video_id}' 싫어요를 눌렀습니다.")
                             time.sleep(1.5)
